@@ -64,10 +64,24 @@ protocol TranslationProvider {
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var permissionItem: NSMenuItem!
-    private let firstLatencyItem = NSMenuItem(title: "畫面變動→OCR完成：尚無資料", action: nil, keyEquivalent: "")
-    private let lineLatencyItem = NSMenuItem(title: "逐行翻譯耗時", action: nil, keyEquivalent: "")
-    private let totalLatencyItem = NSMenuItem(title: "畫面逐行耗時加總：尚未完成", action: nil, keyEquivalent: "")
-    
+    private let firstLatencyItem = NSMenuItem(
+        title: String(localized: "Screen change to OCR: N/A"),
+        action: nil,
+        keyEquivalent: ""
+    )
+
+    private let lineLatencyItem = NSMenuItem(
+        title: String(localized: "Translation latency"),
+        action: nil,
+        keyEquivalent: ""
+    )
+
+    private let totalLatencyItem = NSMenuItem(
+        title: String(localized: "Total translation time: Pending"),
+        action: nil,
+        keyEquivalent: ""
+    )
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
         print("Bundle ID:", Bundle.main.bundleIdentifier ?? "nil")
@@ -91,16 +105,59 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         permissionItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         menu.addItem(permissionItem)
         menu.addItem(.separator())
-        addItem("指定翻譯區域…", action: #selector(selectCaptureRegion), to: menu)
-        addItem("使用全畫面", action: #selector(clearCaptureRegion), to: menu)
-        addItem("開始擷取", action: #selector(startCapture), to: menu)
-        addItem("停止擷取", action: #selector(stopCapture), to: menu)
+        
+        addItem(
+            String(localized: "Select Translation Region…"),
+            action: #selector(selectCaptureRegion),
+            to: menu
+        )
+
+        addItem(
+            String(localized: "Use Full Screen"),
+            action: #selector(clearCaptureRegion),
+            to: menu
+        )
+
+        addItem(
+            String(localized: "Start Capture"),
+            action: #selector(startCapture),
+            to: menu
+        )
+
+        addItem(
+            String(localized: "Stop Capture"),
+            action: #selector(stopCapture),
+            to: menu
+        )
+
         addTargetLanguageMenu(to: menu)
-        addItem("顯示／隱藏模擬譯文", action: #selector(toggleOverlay), to: menu)
-        addItem("重新檢查權限", action: #selector(checkPermission), to: menu)
-        addItem("開啟螢幕錄製設定", action: #selector(openSettings), to: menu)
+
+        addItem(
+            String(localized: "Toggle Translation Overlay"),
+            action: #selector(toggleOverlay),
+            to: menu
+        )
+
+        addItem(
+            String(localized: "Recheck Permissions"),
+            action: #selector(checkPermission),
+            to: menu
+        )
+
+        addItem(
+            String(localized: "Open Screen Recording Settings"),
+            action: #selector(openSettings),
+            to: menu
+        )
+
         menu.addItem(.separator())
-        addItem("結束 ScreenTranslator", action: #selector(quit), to: menu)
+
+        addItem(
+            String(localized: "Quit ScreenTranslator"),
+            action: #selector(quit),
+            to: menu
+        )
+
         statusItem.menu = menu
         refreshPermission()
         DispatchQueue.main.async { NSApp.windows.forEach { $0.close() } }
@@ -108,20 +165,59 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     private func refreshLatencies() {
         let metrics = LatencyMetrics.shared
-        firstLatencyItem.title = metrics.firstTranslation.map { String(format: "畫面變動→OCR完成：約 %.2f 秒", $0) } ?? (metrics.startedAt == nil ? "畫面變動→OCR完成：尚無資料" : "畫面變動→OCR完成：計時中")
-        lineLatencyItem.title = metrics.lines.last.map { String(format: "逐行翻譯耗時：%.2f 秒", $0.1) } ?? "逐行翻譯耗時：尚無資料"
-        totalLatencyItem.title = metrics.totalTranslation.map { String(format: "畫面逐行耗時加總：%.2f 秒", $0) } ?? "畫面逐行耗時加總：尚未完成"
+
+        firstLatencyItem.title = metrics.firstTranslation.map {
+            String(
+                format: String(localized: "Screen change to OCR: %.2f seconds"),
+                $0
+            )
+        } ?? (
+            metrics.startedAt == nil
+            ? String(localized: "Screen change to OCR: N/A")
+            : String(localized: "Screen change to OCR: Measuring")
+        )
+
+        lineLatencyItem.title = metrics.lines.last.map {
+            String(
+                format: String(localized: "Translation latency: %.2f seconds"),
+                $0.1
+            )
+        } ?? String(localized: "Translation latency: N/A")
+
+        totalLatencyItem.title = metrics.totalTranslation.map {
+            String(
+                format: String(localized: "Total translation time: %.2f seconds"),
+                $0
+            )
+        } ?? String(localized: "Total translation time: Pending")
     }
+
     private func addTargetLanguageMenu(to menu: NSMenu) {
-        let root = NSMenuItem(title: "目標翻譯語言", action: nil, keyEquivalent: "")
-        let submenu = NSMenu(title: "目標翻譯語言")
+        let title = String(localized: "Target Language")
+
+        let root = NSMenuItem(
+            title: title,
+            action: nil,
+            keyEquivalent: ""
+        )
+
+        let submenu = NSMenu(title: title)
+
         for language in TranslationTarget.allCases {
-            let item = NSMenuItem(title: language.displayName, action: #selector(selectTargetLanguage(_:)), keyEquivalent: "")
+            let item = NSMenuItem(
+                title: language.displayName,
+                action: #selector(selectTargetLanguage(_:)),
+                keyEquivalent: ""
+            )
+
             item.target = self
             item.representedObject = language.rawValue
-            item.state = language == TranslationTarget.selected ? .on : .off
+            item.state = language == TranslationTarget.selected
+                ? .on : .off
+
             submenu.addItem(item)
         }
+
         root.submenu = submenu
         menu.addItem(root)
     }
@@ -139,10 +235,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         item.target = self
         menu.addItem(item)
     }
-    
+
     private func refreshPermission() {
-        permissionItem.title = CGPreflightScreenCaptureAccess() ? "螢幕錄製：已授權" : "螢幕錄製：未授權"
+        permissionItem.title = CGPreflightScreenCaptureAccess()
+            ? String(localized: "Screen recording: Authorized")
+            : String(localized: "Screen recording: Not authorized")
     }
+
     @objc private func selectCaptureRegion() { CapturePreviewController.shared.selectRegion() }
     @objc private func clearCaptureRegion() { CapturePreviewController.shared.clearRegion() }
 
@@ -150,10 +249,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         refreshPermission()
         guard CGPreflightScreenCaptureAccess() else {
             let alert = NSAlert()
-            alert.messageText = "需要螢幕錄製權限"
-            alert.informativeText = "畫面擷取需要此權限。請在系統提示中決定是否允許；若未出現提示，請使用「重新檢查權限」開啟設定。"
-            alert.addButton(withTitle: "請求權限")
-            alert.addButton(withTitle: "稍後")
+            alert.messageText = String(localized: "Screen recording permission required")
+            alert.informativeText = String(localized: "Screen capture requires this permission. Choose whether to allow access when prompted by the system. If no prompt appears, use “Recheck Permissions” to open Settings.")
+            alert.addButton(withTitle: String(localized: "Request Permission"))
+            alert.addButton(withTitle: String(localized: "Later"))
             NSApp.activate()
             if alert.runModal() == .alertFirstButtonReturn {
                 let granted = CGRequestScreenCaptureAccess()
@@ -174,19 +273,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     private func showReady() {
         let alert = NSAlert()
-        alert.messageText = "螢幕錄製權限已授權"
-        alert.informativeText = "可在選單選擇「開始擷取」開啟測試預覽。"
-        alert.addButton(withTitle: "好")
+        alert.messageText = String(localized: "Screen recording permission granted")
+        alert.informativeText = String(localized: "Select “Start Capture” from the menu to open the test preview.")
+        alert.addButton(withTitle: String(localized: "OK"))
         NSApp.activate()
         alert.runModal()
     }
     
     private func showDenied() {
         let alert = NSAlert()
-        alert.messageText = "尚未取得螢幕錄製權限"
-        alert.informativeText = "請在系統設定的「隱私權與安全性」中允許 ScreenTranslator 錄製螢幕，然後重新啟動 App 並檢查權限。"
-        alert.addButton(withTitle: "開啟設定")
-        alert.addButton(withTitle: "稍後")
+        alert.messageText = String(localized: "Screen recording permission not granted")
+        alert.informativeText = String(localized: "Allow ScreenTranslator to record your screen under “Privacy & Security” in System Settings, then restart the app and recheck permissions.")
+        alert.addButton(withTitle: String(localized: "Open Settings"))
+        alert.addButton(withTitle: String(localized: "Later"))
         NSApp.activate()
         if alert.runModal() == .alertFirstButtonReturn { openSettings() }
     }
