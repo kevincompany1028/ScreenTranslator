@@ -1,0 +1,65 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Xcode build files
+build/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# Xcode user-specific settings
+xcuserdata/
+*.xcuserstate
+*.xccheckout
+*.xcscmblueprint
+*.moved-aside
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Packages/
+
+# CocoaPods
+Pods/
+
+# Carthage
+Carthage/Build/
+
+# Fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/
+fastlane/test_output/
+
+# Code coverage and test results
+*.xcresult
+*.profraw
+*.profdata
+coverage/
+
+# Temporary files
+*.log
+*.tmp
+*.swp
+*.bak
+*~
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+Secrets.swift
+Secrets.xcconfig
+*.p12
+*.p8
+*.mobileprovision
+
+# Local AI model weights
+*.gguf
+*.safetensors
+
