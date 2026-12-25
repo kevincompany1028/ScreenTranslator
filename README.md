@@ -38,12 +38,15 @@ Actual recognition and translation quality depend on Apple Vision and the select
 
 ### Requirements
 
-- A Mac running macOS with ScreenCaptureKit support.
+- A Mac running macOS 26 or later.
 - A recent Xcode and Swift toolchain supporting the concurrency features used in the source code, including `@concurrent`.
 - [Ollama](https://ollama.com/) installed locally.
 - Sufficient memory and computing resources for the selected model.
 
-The document OCR path requires macOS 26 or later; the source includes a Vision text-recognition fallback for earlier versions. The exact minimum supported macOS and Xcode versions have not been verified.
+**OCR compatibility:**
+
+- **macOS 26+:** Automatically uses `DocumentOCRService` for document text recognition and paragraph grouping.
+- **Earlier macOS versions:** The source automatically falls back to `VisionOCRService` for standard text recognition, provided the app can run on that OS version. Compatibility with earlier macOS versions has not been verified.
 
 ### 1. Set up Ollama
 
@@ -97,8 +100,8 @@ A capture preview window opens when capture starts. Closing it stops capture. Ho
 flowchart TD
     A[ScreenCaptureService] --> B[ExactFrameGate]
     B --> C{OCR service}
-    C --> D[DocumentOCRService]
-    C --> E[VisionOCRService]
+    C -->|macOS 26+| D[DocumentOCRService]
+    C -->|Earlier macOS| E[VisionOCRService]
     D --> F[NearestTextTracker]
     E --> F
     F --> G[TranslationCoordinator]
