@@ -32,7 +32,7 @@ final class TranslationToolbarController {
     }
 
     func show() {
-        guard !requestInProgress, session.state.phase != .selectingRegion else { return }
+        guard !requestInProgress, !session.state.isSelectingRegion else { return }
         if panel == nil { createPanel() }
         guard let panel, let toolbarView else { return }
         toolbarView.reload(state: session.state)
@@ -106,17 +106,20 @@ final class TranslationToolbarController {
     }
 
     private func selectMode(_ mode: TranslationMode) {
-        guard !requestInProgress, session.state.canChangeCaptureOptions else {
+        guard !requestInProgress, session.state.canChangeTranslationMode else {
             refreshIfVisible(session.state)
             return
         }
         requestInProgress = true
+        let wasRunning = session.state.phase == .running
         let needsSelection = mode.requiresRegion && !session.state.hasSelectedRegion
         if needsSelection { hide() }
         Task { @MainActor [weak self] in
             guard let self else { return }
             await session.setMode(mode)
-            if needsSelection && session.state.needsRegion && session.state.canStart {
+            // In a running session, the session itself owns selection/reconfiguration.
+            // Only an idle mode change needs this toolbar-triggered selection step.
+            if !wasRunning && needsSelection && session.state.needsRegion && session.state.canStart {
                 _ = await session.selectRegion()
             }
             requestInProgress = false

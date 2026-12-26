@@ -34,7 +34,7 @@ final class TranslationToolbarView: NSVisualEffectView {
     private func configure() {
         material = .hudWindow
         blendingMode = .behindWindow
-        state = .active
+        self.state = .active
         appearance = NSAppearance(named: .darkAqua)
         wantsLayer = true
         layer?.cornerRadius = 14
@@ -149,7 +149,7 @@ final class TranslationToolbarView: NSVisualEffectView {
             languageControl.selectItem(at: index)
         }
         scopeControl.isEnabled = state.canChangeCaptureOptions
-        modeControl.isEnabled = state.canChangeCaptureOptions
+        modeControl.isEnabled = state.canChangeTranslationMode
         primaryButton.isEnabled = state.canStart || state.isActive
         primaryButton.title = state.isActive || state.phase == .stopping
             ? String(localized: "Stop")

@@ -8,6 +8,7 @@ final class TranslationSessionControllerTests: XCTestCase {
     private final class FakeCapture: CaptureService {
         var startRegions: [CaptureRegion?] = []
         var isRunning = false
+        var stopCalls = 0
         var pauseNextStart = false
         var pending: CheckedContinuation<Void, Never>?
         var failure: Error?
@@ -29,7 +30,7 @@ final class TranslationSessionControllerTests: XCTestCase {
             isRunning = true
         }
 
-        func stop() async { isRunning = false }
+        func stop() async { stopCalls += 1; isRunning = false }
 
         func releaseStart() {
             let continuation = pending
@@ -48,11 +49,13 @@ final class TranslationSessionControllerTests: XCTestCase {
 
     private final class FakeOutput: TranslationOutputProcessing {
         var starts: [(TranslationMode, TranslationTarget)] = []
+        var modeSwitches: [TranslationMode] = []
         var targets: [TranslationTarget] = []
         var submissions: [[RecognizedText]] = []
         var stopped = 0
         var toggles = 0
         func start(mode: TranslationMode, target: TranslationTarget) { starts.append((mode, target)) }
+        func switchMode(_ mode: TranslationMode) { modeSwitches.append(mode) }
         func submit(_ items: [RecognizedText]) { submissions.append(items) }
         func setTargetLanguage(_ language: TranslationTarget) { targets.append(language) }
         func toggle() { toggles += 1 }
@@ -62,8 +65,25 @@ final class TranslationSessionControllerTests: XCTestCase {
     private final class FakeSelector: RegionSelecting {
         var next: CaptureRegion?
         var selections = 0
-        func select() async -> CaptureRegion? { selections += 1; return next }
-        func cancel() {}
+        var pauseNextSelection = false
+        var pending: CheckedContinuation<CaptureRegion?, Never>?
+
+        func select() async -> CaptureRegion? {
+            selections += 1
+            if pauseNextSelection {
+                pauseNextSelection = false
+                return await withCheckedContinuation { pending = $0 }
+            }
+            return next
+        }
+
+        func finish(_ region: CaptureRegion?) {
+            let continuation = pending
+            pending = nil
+            continuation?.resume(returning: region)
+        }
+
+        func cancel() { finish(nil) }
     }
 
     private final class FakeBorder: RegionBorderDisplaying {
@@ -278,13 +298,105 @@ final class TranslationSessionControllerTests: XCTestCase {
         withExtendedLifetime(observation) {}
     }
 
-    func testChangingModeWhileRunningStopsSession() async throws {
+    func testLiveModeSwitchInSameRegionDoesNotRestartCaptureOrOCR() async throws {
+        let f = makeFixture()
+        let chosen = region()
+        f.selector.next = chosen
+        _ = await f.session.selectRegion()
+        try await f.session.start()
+        let initialStops = f.capture.stopCalls
+        let initialFrameResets = f.frames.resets
+        let initialOutputStops = f.output.stopped
+
+        await f.session.setMode(.subtitle)
+        XCTAssertEqual(f.session.state.phase, .running)
+        XCTAssertEqual(f.session.state.configuration.mode, .subtitle)
+        XCTAssertEqual(f.preferences.configuration.mode, .subtitle)
+
+        await f.session.setMode(.general)
+        XCTAssertEqual(f.session.state.phase, .running)
+        XCTAssertTrue(f.capture.isRunning)
+        XCTAssertEqual(f.session.state.configuration.mode, .general)
+        XCTAssertEqual(f.session.state.configuration.scope, .selectedRegion)
+        XCTAssertEqual(f.capture.startRegions, [chosen])
+        XCTAssertEqual(f.capture.stopCalls, initialStops)
+        XCTAssertEqual(f.frames.resets, initialFrameResets)
+        XCTAssertEqual(f.output.stopped, initialOutputStops)
+        XCTAssertEqual(f.output.modeSwitches, [.subtitle, .general])
+        XCTAssertEqual(f.output.starts.count, 1)
+        XCTAssertEqual(f.selector.selections, 1)
+        await f.session.stop()
+    }
+
+    func testFullscreenToSubtitleWithRegionRestartsAutomatically() async throws {
         let f = makeFixture()
         try await f.session.start()
+        let chosen = region()
+        f.selector.next = chosen
+        var phases: [TranslationSessionState.Phase] = []
+        let observation = f.session.statePublisher.sink { phases.append($0.phase) }
+        let oldCallback = f.capture.callbacks[0]
+
         await f.session.setMode(.subtitle)
-        XCTAssertEqual(f.session.state.phase, .idle)
-        XCTAssertFalse(f.capture.isRunning)
+
+        XCTAssertTrue(f.capture.isRunning)
+        XCTAssertEqual(f.session.state.phase, .running)
         XCTAssertEqual(f.session.state.configuration.mode, .subtitle)
-        XCTAssertTrue(f.session.state.needsRegion)
+        XCTAssertEqual(f.session.state.configuration.scope, .selectedRegion)
+        XCTAssertTrue(f.session.state.hasSelectedRegion)
+        XCTAssertEqual(f.capture.startRegions, [nil, chosen])
+        XCTAssertEqual(f.output.starts.map { $0.0 }, [.general, .subtitle])
+        XCTAssertTrue(f.output.modeSwitches.isEmpty)
+        XCTAssertTrue(phases.contains(.selectingRegionWhileRunning))
+        XCTAssertTrue(phases.contains(.reconfiguring))
+        XCTAssertFalse(phases.contains(.idle))
+        oldCallback(frame())
+        XCTAssertEqual(f.frames.submitted, 0)
+        await f.session.stop()
+        withExtendedLifetime(observation) {}
+    }
+
+    func testCancelFullscreenToSubtitleLeavesOriginalStreamRunning() async throws {
+        let f = makeFixture()
+        try await f.session.start()
+        let initialStops = f.capture.stopCalls
+        f.selector.next = nil
+
+        await f.session.setMode(.subtitle)
+
+        XCTAssertTrue(f.capture.isRunning)
+        XCTAssertEqual(f.session.state.phase, .running)
+        XCTAssertEqual(f.session.state.configuration.mode, .general)
+        XCTAssertEqual(f.session.state.configuration.scope, .fullScreen)
+        XCTAssertEqual(f.preferences.configuration.mode, .general)
+        XCTAssertFalse(f.session.state.hasSelectedRegion)
+        XCTAssertEqual(f.capture.startRegions.count, 1)
+        XCTAssertEqual(f.capture.stopCalls, initialStops)
+        XCTAssertTrue(f.output.modeSwitches.isEmpty)
+        await f.session.stop()
+    }
+
+    func testStopDuringLiveRegionSelectionCancelsWithoutRestarting() async throws {
+        let f = makeFixture()
+        try await f.session.start()
+        f.selector.pauseNextSelection = true
+        let change = Task { await f.session.setMode(.subtitle) }
+        guard await waitFor({ f.selector.pending != nil }) else {
+            f.selector.cancel()
+            change.cancel()
+            return
+        }
+
+        XCTAssertEqual(f.session.state.phase, .selectingRegionWhileRunning)
+        XCTAssertTrue(f.session.state.isActive)
+        XCTAssertTrue(f.capture.isRunning)
+        await f.session.stop()
+        await change.value
+
+        XCTAssertFalse(f.capture.isRunning)
+        XCTAssertEqual(f.session.state.phase, .idle)
+        XCTAssertEqual(f.session.state.configuration.mode, .general)
+        XCTAssertEqual(f.capture.startRegions.count, 1)
+        XCTAssertTrue(f.output.modeSwitches.isEmpty)
     }
 }

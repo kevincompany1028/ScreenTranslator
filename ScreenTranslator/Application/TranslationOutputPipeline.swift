@@ -26,6 +26,7 @@ struct TranslationModeHandler {
 @MainActor
 protocol TranslationOutputProcessing: AnyObject {
     func start(mode: TranslationMode, target: TranslationTarget)
+    func switchMode(_ mode: TranslationMode)
     func submit(_ items: [RecognizedText])
     func setTargetLanguage(_ language: TranslationTarget)
     func toggle()
@@ -40,6 +41,7 @@ final class TranslationOutputPipeline: TranslationOutputProcessing {
     private let cacheVersion: String
     private let metrics: LatencyMetrics
     private var currentHandler: TranslationModeHandler?
+    private var latestRawItems: [RecognizedText] = []
     private var target: TranslationTarget = .traditionalChinese
 
     private lazy var coordinator = TranslationCoordinator(
@@ -68,8 +70,18 @@ final class TranslationOutputPipeline: TranslationOutputProcessing {
         currentHandler?.renderer.start()
     }
 
+    /// Replace only the mode strategy and renderer. Preserve the latest raw OCR
+    /// input because identical captured frames may never trigger another OCR pass.
+    func switchMode(_ mode: TranslationMode) {
+        guard currentHandler != nil else { return }
+        let items = latestRawItems
+        start(mode: mode, target: target)
+        submit(items)
+    }
+
     func submit(_ items: [RecognizedText]) {
         guard let handler = currentHandler else { return }
+        latestRawItems = items
         coordinator.update(handler.input.prepare(items))
     }
 
@@ -82,6 +94,7 @@ final class TranslationOutputPipeline: TranslationOutputProcessing {
     func toggle() { currentHandler?.renderer.toggle() }
 
     func stop() {
+        latestRawItems.removeAll()
         guard let oldHandler = currentHandler else { return }
         // Invalidate rendering before clearing the coordinator.
         currentHandler = nil

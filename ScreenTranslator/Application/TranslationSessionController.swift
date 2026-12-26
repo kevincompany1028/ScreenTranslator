@@ -85,7 +85,7 @@ final class TranslationSessionController: TranslationSessionControlling {
 
     @discardableResult
     func selectRegion() async -> Bool {
-        guard state.phase != .selectingRegion else { return false }
+        guard !state.isSelectingRegion else { return false }
         if state.phase != .idle { await stop() }
         guard state.phase == .idle else { return false }
         var configuration = state.configuration
@@ -130,13 +130,54 @@ final class TranslationSessionController: TranslationSessionControlling {
     }
 
     func setMode(_ mode: TranslationMode) async {
-        guard state.configuration.mode != mode else { return }
-        if state.phase != .idle { await stop() }
-        guard state.phase == .idle else { return }
+        guard state.canChangeTranslationMode,
+              state.configuration.mode != mode else { return }
+
+        if state.phase == .running, mode.requiresRegion, !state.hasSelectedRegion {
+            await selectRegionAndSwitchMode(mode)
+            return
+        }
+
         var configuration = state.configuration
         configuration.selectMode(mode)
         changeState { $0.configuration = configuration }
         preferences.save(configuration)
+
+        // Scope did not change: the stream and OCR processor stay running.
+        if state.phase == .running {
+            output.switchMode(mode)
+        }
+    }
+
+    /// Full-screen General Mode may keep translating during region selection.
+    /// Commit the new scope/mode only after a rectangle has been chosen.
+    private func selectRegionAndSwitchMode(_ mode: TranslationMode) async {
+        guard state.phase == .running else { return }
+        let token = generation
+        setPhase(.selectingRegionWhileRunning)
+        let chosen = await regionSelector.select()
+        guard generation == token, state.phase == .selectingRegionWhileRunning else { return }
+
+        guard let chosen else {
+            // Esc leaves the current stream, configuration, and renderer unchanged.
+            setPhase(.running)
+            return
+        }
+
+        selectedRegion = chosen
+        var configuration = state.configuration
+        configuration.selectScope(.selectedRegion)
+        configuration.selectMode(mode)
+        changeState {
+            $0.configuration = configuration
+            $0.hasSelectedRegion = true
+        }
+        preferences.save(configuration)
+        showBorder(chosen)
+
+        // Only a change in capture geometry requires a hardware restart.
+        let operation = launchCapture(reconfiguring: true)
+        _ = await operation.result
     }
 
     func setTargetLanguage(_ language: TranslationTarget) {
