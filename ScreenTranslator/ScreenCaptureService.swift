@@ -8,7 +8,7 @@ final class ScreenCaptureService: NSObject, CaptureService, SCStreamOutput, SCSt
     private var stream: SCStream?
     private var output: FrameOutput?
     private let queue = DispatchQueue(label: "ScreenTranslator.capture")
-    
+
     func start(onFrame: @escaping (CapturedFrame) -> Void) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         try Task.checkCancellation()
@@ -86,6 +86,20 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
     private var generation = 0
     private var activeMode: TranslationMode?
     private let subtitleInputAssembler = SubtitleInputAssembler()
+    private(set) var isSelectingRegion = false
+    private var prefersVisiblePreview = true
+
+    var isCaptureActive: Bool {
+        window != nil || restartTask != nil
+    }
+
+    var usesSelectedRegion: Bool {
+        selectedRegion != nil
+    }
+
+    var currentCaptureMode: TranslationMode {
+        activeMode ?? TranslationMode.selected
+    }
 
     private lazy var translator = TranslationCoordinator(
         cache: TranslationCache(
@@ -108,30 +122,148 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
         }
     }
 
-    
-    func selectRegion() {
+    func selectRegion(
+        completion: ((Bool) -> Void)? = nil
+    ) {
+        guard !isSelectingRegion else {
+            completion?(false)
+            return
+        }
+
         stop()
-        RegionSelectionController.shared.begin { [weak self] region in
-            if let region { self?.selectedRegion = region; RegionBorderController.shared.show(region) { [weak self] adjusted in self?.updateRegion(adjusted) } }
+
+        isSelectingRegion = true
+
+        let token = generation
+
+        RegionSelectionController.shared.begin {
+            [weak self] region in
+
+            guard let self else {
+                completion?(false)
+                return
+            }
+
+            self.isSelectingRegion = false
+
+            guard self.generation == token,
+                  let region
+            else {
+                completion?(false)
+                return
+            }
+
+            self.selectedRegion = region
+
+            RegionBorderController.shared.show(region) {
+                [weak self] adjusted in
+
+                self?.updateRegion(adjusted)
+            }
+
+            completion?(true)
         }
     }
 
     private func updateRegion(_ region: CaptureRegion) {
-        let running = window != nil || starting || restartTask != nil
+        let running =
+            window != nil ||
+            starting ||
+            restartTask != nil
+
         let pending = task
         let oldFrame = window?.frame
-        if window != nil || starting { stop() } else { restartTask?.cancel(); restartTask = nil }
+        let showPreview = prefersVisiblePreview
+
+        if window != nil || starting {
+            stop()
+        } else {
+            restartTask?.cancel()
+            restartTask = nil
+        }
+
         selectedRegion = region
+
         guard running else { return }
+
         let token = generation
+
         restartTask = Task { [weak self] in
+
             await pending?.value
-            guard !Task.isCancelled, let self, self.generation == token else { return }
+
+            guard !Task.isCancelled,
+                  let self,
+                  self.generation == token
+            else {
+                return
+            }
+
             self.restartTask = nil
-            self.start()
-            if let oldFrame { self.window?.setFrame(oldFrame, display: true) }
+
+            self.start(showPreview: showPreview)
+
+            if let oldFrame, showPreview {
+                self.window?.setFrame(
+                    oldFrame,
+                    display: true
+                )
+            }
+        }
+
+        TranslationToolbarController.shared.refreshIfVisible()
+    }
+
+    func startFromToolbar(
+        configuration: TranslationToolbarConfiguration,
+        completion: @escaping (Bool) -> Void
+    ) {
+        guard !isCaptureActive, !isSelectingRegion else {
+            completion(false)
+            return
+        }
+
+        TranslationMode.selected = configuration.mode
+
+        switch configuration.scope {
+        case .fullScreen:
+            clearRegion()
+
+        case .selectedRegion:
+            guard usesSelectedRegion else {
+                completion(false)
+                return
+            }
+        }
+
+        startAfterPreviousTask(completion: completion)
+    }
+
+    private func startAfterPreviousTask(
+        completion: @escaping (Bool) -> Void
+    ) {
+        let pending = task
+        let token = generation
+
+        Task { @MainActor [weak self] in
+
+            await pending?.value
+
+            guard let self,
+                  self.generation == token,
+                  !self.isCaptureActive,
+                  !self.isSelectingRegion
+            else {
+                completion(false)
+                return
+            }
+
+            self.start(showPreview: false)
+
+            completion(self.isCaptureActive)
         }
     }
+
 
     func clearRegion() {
         stop()
@@ -142,13 +274,20 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
     func targetLanguageDidChange() { translator.targetLanguageDidChange() }
 
     
-    func start() {
+    func start(showPreview: Bool = true) {
         if let window {
-            window.makeKeyAndOrderFront(nil)
+            if showPreview {
+                prefersVisiblePreview = true
+                window.makeKeyAndOrderFront(nil)
+            }
             return
         }
 
-        guard !starting else { return }
+        guard !starting,
+              !isSelectingRegion
+        else {
+            return
+        }
 
         let mode = TranslationMode.selected
 
@@ -159,6 +298,7 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
         }
 
         activeMode = mode
+        prefersVisiblePreview = showPreview
         subtitleInputAssembler.reset()
 
         starting = true
@@ -194,13 +334,17 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
         self.window = preview
         self.imageView = view
         preview.center()
-        preview.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        if showPreview {
+            preview.makeKeyAndOrderFront(nil)
+            NSApp.activate()
+        }
         if mode == .subtitle {
             SubtitleWindowRenderer.shared.start()
         }
 
         capture.region = selectedRegion
+        TranslationToolbarController.shared.refreshIfVisible()
+
         task = Task { [self] in
             defer { starting = false; task = nil }
             do {
@@ -237,6 +381,7 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
         window?.orderOut(nil)
         window = nil
         imageView = nil
+        TranslationToolbarController.shared.refreshIfVisible()
     }
 
     func toggleTranslationDisplay() {

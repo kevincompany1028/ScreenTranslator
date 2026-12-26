@@ -61,7 +61,7 @@ protocol TranslationProvider {
 }
 
 @main
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var permissionItem: NSMenuItem!
     private let firstLatencyItem = NSMenuItem(
@@ -95,6 +95,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "譯"
         let menu = NSMenu()
+        addItem(
+            String(localized: "Open Translation Toolbar…") + GlobalShortcutManager.displayShortcut,
+            action: #selector(openTranslationToolbar),
+            to: menu
+        )
+
+        menu.addItem(.separator())
         menu.addItem(firstLatencyItem)
         menu.addItem(lineLatencyItem)
 // TODO: OCR 結果變化會重設計時，逐行耗時加總持續跳動而無法取得最終結果；修正並驗證後恢復顯示。
@@ -160,9 +167,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusItem.menu = menu
         refreshPermission()
+        
+        TranslationToolbarController.shared.configure {
+            [weak self] configuration, completion in
+
+            guard let self,
+                  self.ensureScreenCapturePermission()
+            else {
+                completion(false)
+                return
+            }
+
+            CapturePreviewController.shared.startFromToolbar(
+                configuration: configuration,
+                completion: completion
+            )
+        }
+
+        GlobalShortcutManager.shared.register {
+            TranslationToolbarController.shared.toggle()
+        }
+
         DispatchQueue.main.async { NSApp.windows.forEach { $0.close() } }
     }
     
+    func applicationWillTerminate(_ notification: Notification) {
+        GlobalShortcutManager.shared.unregister()
+    }
+
+    @objc private func openTranslationToolbar() {
+        TranslationToolbarController.shared.toggle()
+    }
+
     private func refreshLatencies() {
         let metrics = LatencyMetrics.shared
 
@@ -220,6 +256,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         root.submenu = submenu
         menu.addItem(root)
+        submenu.delegate = self
     }
 
     @objc private func selectTargetLanguage(_ sender: NSMenuItem) {
@@ -270,6 +307,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         root.submenu = submenu
         menu.addItem(root)
+        submenu.delegate = self
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        for item in menu.items {
+
+            guard let rawValue =
+                item.representedObject as? String
+            else {
+                continue
+            }
+
+            if item.action ==
+                #selector(selectTargetLanguage(_:)) {
+
+                item.state =
+                    rawValue == TranslationTarget.selected.rawValue
+                    ? .on : .off
+
+            } else if item.action ==
+                #selector(selectTranslationMode(_:)) {
+
+                item.state =
+                    rawValue == TranslationMode.selected.rawValue
+                    ? .on : .off
+            }
+        }
     }
 
     @objc private func selectTranslationMode(
@@ -295,24 +359,53 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func selectCaptureRegion() { CapturePreviewController.shared.selectRegion() }
     @objc private func clearCaptureRegion() { CapturePreviewController.shared.clearRegion() }
 
+
     @objc private func startCapture() {
-        refreshPermission()
-        guard CGPreflightScreenCaptureAccess() else {
-            let alert = NSAlert()
-            alert.messageText = String(localized: "Screen recording permission required")
-            alert.informativeText = String(localized: "Screen capture requires this permission. Choose whether to allow access when prompted by the system. If no prompt appears, use “Recheck Permissions” to open Settings.")
-            alert.addButton(withTitle: String(localized: "Request Permission"))
-            alert.addButton(withTitle: String(localized: "Later"))
-            NSApp.activate()
-            if alert.runModal() == .alertFirstButtonReturn {
-                let granted = CGRequestScreenCaptureAccess()
-                refreshPermission()
-                if granted { CapturePreviewController.shared.start() }
-            }
+        guard ensureScreenCapturePermission() else {
             return
         }
+
         CapturePreviewController.shared.start()
     }
+
+    private func ensureScreenCapturePermission() -> Bool {
+        refreshPermission()
+
+        if CGPreflightScreenCaptureAccess() {
+            return true
+        }
+
+        let alert = NSAlert()
+
+        alert.messageText = String(
+            localized: "Screen recording permission required"
+        )
+
+        alert.informativeText = String(localized:
+            "Screen capture requires this permission. Choose whether to allow access when prompted by the system. If no prompt appears, use “Recheck Permissions” to open Settings."
+        )
+
+        alert.addButton(
+            withTitle: String(localized: "Request Permission")
+        )
+
+        alert.addButton(
+            withTitle: String(localized: "Later")
+        )
+
+        NSApp.activate()
+
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            return false
+        }
+
+        let granted = CGRequestScreenCaptureAccess()
+
+        refreshPermission()
+
+        return granted
+    }
+
     @objc private func stopCapture() { CapturePreviewController.shared.stop() }
     @objc private func toggleOverlay() {
         CapturePreviewController.shared
