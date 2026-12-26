@@ -6,6 +6,7 @@ ScreenTranslator recognizes text displayed on your screen, translates it through
 
 ## Features
 
+- **Quick-access toolbar:** Open the floating translation toolbar with Command + Shift + Y or the menu bar. Choose the capture region, mode, and target language, then Start or Stop.
 - **System-wide translation:** Translate visible text in websites, documents, and desktop applications.
 - **Full-screen and region capture:** Capture the main display or select and resize a specific translation region.
 - **On-device OCR:** Use Apple Vision to recognize text and its screen coordinates. On macOS 26 or later, document OCR also groups related text into paragraphs.
@@ -26,7 +27,7 @@ ScreenTranslator recognizes text displayed on your screen, translates it through
 - Japanese (`ja`)
 - Korean (`ko`)
 
-The menu bar, screen recording permission alerts, subtitle window title, and subtitle font-control tooltips are localized using Apple’s String Catalog (`Localizable.xcstrings`). The interface follows macOS language preferences or the app-specific language setting, with English as the default fallback. Restart ScreenTranslator after changing the app language.
+The menu bar, translation toolbar, screen recording permission alerts, subtitle window title, and subtitle font-control tooltips are localized using Apple’s String Catalog (`Localizable.xcstrings`). The interface follows macOS language preferences or the app-specific language setting, with English as the default fallback. Restart ScreenTranslator after changing the app language.
 
 The interface language is independent of the translation target language.
 
@@ -84,6 +85,7 @@ The app runs in the menu bar. Menu labels are localized automatically; the instr
 
 | Menu item | Action |
 | --- | --- |
+| Open Translation Toolbar… | Open or close the quick-access toolbar (Command + Shift + Y) |
 | Select Translation Region… | Select a screen region to translate |
 | Use Full Screen | Use the full main display in General Mode |
 | Start Capture | Start screen capture and translation |
@@ -95,7 +97,19 @@ The app runs in the menu bar. Menu labels are localized automatically; the instr
 | Open Screen Recording Settings | Open the relevant system settings |
 | Quit ScreenTranslator | Quit the application |
 
-A capture preview window opens when capture starts. Closing the capture preview stops capture.
+Starting from **Start Capture** in the menu opens the optional diagnostic capture preview; closing that preview stops capture. Starting from the toolbar runs the same translation session without creating a preview window.
+
+### Quick-access toolbar
+
+1. Press **Command + Shift + Y**, or select **Open Translation Toolbar…** in the menu.
+2. Choose **Full Screen** or **Selected Region**. Clicking **Selected Region** immediately opens the region selector. Drag a rectangle, or press Esc to cancel. The toolbar reappears; choosing a region does not start translation.
+3. Choose **General Mode** or **Subtitle Mode**. Subtitle Mode requires a selected region. If you select it in the toolbar without an existing region, the selector opens immediately.
+4. Choose the **Target Language**, then press **Start**. The toolbar hides and capture starts after authorization. If a required region is missing, select one first and press Start again.
+5. Reopen the toolbar to change the target language while translating, or press **Stop**. Changing the target language does not restart screen capture.
+
+Scope, mode, and target language are shared with the menu and remembered between launches. The region rectangle itself is not persisted. A saved region scope therefore requires a new rectangle after relaunch. On first launch, the default scope is Selected Region, as in the previous toolbar. Choosing Full Screen switches a region-only mode back to General Mode. Selecting a different mode or capture region from the menu while capture is active stops the existing session; the toolbar disables those options while capture is active. Closing the blue region border hides its handles but does not clear the selected capture region.
+
+The current shortcut is defined in `ScreenTranslator/Presentation/Toolbar/GlobalShortcutManager.swift`. Update the key code, modifier flags, and displayed shortcut together.
 
 ## Translation modes
 
@@ -142,45 +156,57 @@ Switching between General Mode and Subtitle Mode stops the current capture. Sele
 
 ## Architecture
 
+ScreenTranslator uses a protocol-oriented, dependency-injected architecture. The menu, toolbar, global shortcut, and optional preview are presentation adapters. The application layer controls the capture lifecycle, manages shared state, and routes OCR results without referencing those concrete UI classes.
+
 ```mermaid
 flowchart TD
-    A[ScreenCaptureService] --> B[ExactFrameGate]
-    B --> C{OCR service}
-    C -->|macOS 26+| D[DocumentOCRService]
-    C -->|Earlier macOS| E[VisionOCRService]
-    D --> F[NearestTextTracker]
-    E --> F
-    F --> M{Translation mode}
-    M -->|General| G[TranslationCoordinator]
-    M -->|Subtitle| N[SubtitleInputAssembler]
-    N --> G
-    G <--> H[TranslationCache]
-    H <--> I[OllamaTranslationProvider]
-    I <--> J[Local Ollama API]
-    G --> O{Active mode}
-    O -->|General| K[TransparentOverlayRenderer]
-    K --> L[OverlayCanvas]
-    O -->|Subtitle| P[SubtitleWindowRenderer]
-    P --> Q[SubtitleWindowController]
-    Q --> R[SubtitleView]
+    R[AppComposition] -. injects .-> M[MenuBarController]
+    R -. injects .-> T[TranslationToolbarController]
+    R -. registers .-> H[GlobalShortcutManager]
+    H --> T
+    M --> I[TranslationSessionControlling]
+    T --> I
+    I --> S[TranslationSessionController]
+    S -. published state .-> M
+    S -. published state .-> T
+    S --> C[CaptureService]
+    S --> F[OCRFrameProcessor]
+    C -- frames --> F
+    F --> O{OCRService}
+    O -->|macOS 26+| D[DocumentOCRService]
+    O -->|Earlier macOS| V[VisionOCRService]
+    F --> P[TranslationOutputPipeline]
+    F -. preview snapshots .-> W[CapturePreviewController]
+    P --> G[TranslationCoordinator]
+    G <--> A[TranslationCache]
+    A <--> L[TranslationProvider]
+    L --> API[Local Ollama API]
+    P --> X[Registered mode handlers]
+    X --> E[General overlay]
+    X --> B[Subtitle window]
 ```
 
-| Source file | Responsibility |
+| Directory / component | Responsibility |
 | --- | --- |
-| `AppDelegate.swift` | Menu bar, translation mode selection, permissions, service protocols, and latency metrics |
-| `ScreenCaptureService.swift` | ScreenCaptureKit integration, capture preview, region selection and resizing, translation mode routing, and capture lifecycle |
-| `VisionOCRService.swift` | Vision OCR, frame comparison, text tracking, and interactive overlay rendering |
-| `DocumentOCRService.swift` | Document recognition and paragraph continuation merging |
-| `TranslationPipeline.swift` | Language detection, translation coordination, caching, and Ollama integration |
-| `TranslationMode.swift` | General/Subtitle Mode selection and preference persistence |
-| `SubtitleInputAssembler.swift` | Combines subtitle OCR blocks in reading order, normalizes whitespace, and maintains subtitle identity |
-| `SubtitleWindowRenderer.swift` | Routes translated subtitles to the floating window and handles visibility |
-| `SubtitleWindowController.swift` | Manages the independent, resizable floating panel and saves window geometry |
-| `SubtitleView.swift` | Displays wrapped, scrollable subtitle text and font-size controls |
-| `SubtitleConfiguration.swift` | Stores font-size preferences and enforces supported font-size limits |
-| `Localizable.xcstrings` | Localized menu labels, screen recording permission alerts, and subtitle window strings |
+| `AppDelegate.swift` and `Composition/AppComposition.swift` | App lifecycle and dependency composition; choose the OCR, provider, input strategies, renderers, and UI adapters |
+| `Domain/` | Shared state, capture models, service contracts, translation configuration and session interface |
+| `Application/TranslationSessionController.swift` | Single source of session state; permission coordination, region selection, mode/language changes, serialized start/stop/restart, and error publication |
+| `Application/OCRFrameProcessor.swift` | Duplicate-frame detection, OCR scheduling, tracking, obsolete result rejection and optional preview snapshots |
+| `Application/TranslationOutputPipeline.swift` | Registered input/output mode strategies, translation cache/coordinator and visibility control |
+| `Application/SubtitleInputAssembler.swift` | Combine subtitle OCR blocks, normalize whitespace and maintain subtitle identity |
+| `Application/LatencyMetrics.swift` | Observable latency measurements |
+| `Services/Capture/` | ScreenCaptureKit adapter and display geometry |
+| `Services/OCR/` | Automatic OCR selection, Vision/Document OCR, frame gates and text tracking |
+| `Services/Translation/` | Source-language matching and the Ollama provider (translation cache and scheduling are in `Application/TranslationPipeline.swift`) |
+| `Services/Preferences/` | UserDefaults persistence using the existing preference keys |
+| `Presentation/` | Menu, toolbar, global hotkey, optional preview, region selection/border, permission alerts, general overlay and subtitle window |
+| `Localizable.xcstrings` | The original localized interface strings |
+
+A session has an explicit phase (idle, selecting region, starting, running, reconfiguring or stopping). Capture operations wait for earlier operations to finish; generation tokens prevent callbacks from obsolete capture streams from reaching the new session. OCR runs independently of the preview window. A canceled OCR request may still finish, but its result is rejected before updating text tracking or translation.
 
 In Subtitle Mode, a new subtitle ID is assigned when the normalized source text changes. Repeated OCR results with the same text retain their identity, while empty OCR results clear the current subtitle. The shared translation coordinator checks whether the translated input is still current before rendering its result. The subtitle renderer updates only the content of the existing output window; it does not recompute the window frame or font size.
+
+See [ARCHITECTURE.md](ARCHITECTURE.md) for dependency rules, extension examples and the migration verification checklist.
 
 ## Model configuration
 
@@ -197,37 +223,25 @@ ollama list
 
 ### 2. Change the translation model
 
-Open `ScreenTranslator/TranslationPipeline.swift` and locate the initializer of `OllamaTranslationProvider` (around line 176).
-
-Change:
+Open `ScreenTranslator/Composition/AppComposition.swift`. In the `TranslationOutputPipeline` initialization, change:
 
 ```swift
-model: String = "gemma4:latest",
+provider: OllamaTranslationProvider(model: "gemma4:latest"),
+cacheVersion: "ollama-gemma4-1",
 ```
 
-To:
+For example:
 
 ```swift
-model: String = "qwen3:8b",
+provider: OllamaTranslationProvider(model: "qwen3:8b"),
+cacheVersion: "ollama-qwen3-8b-1",
 ```
 
-Use the exact model name shown by `ollama list`. Alternatively, pass `model: "qwen3:8b"` explicitly to `OllamaTranslationProvider()` in `ScreenTranslator/ScreenCaptureService.swift`, inside `CapturePreviewController`'s `translator` initialization, instead of changing the default initializer. Both translation modes use the same model.
+Use the exact model name shown by `ollama list`. Both translation modes share this provider. The provider implementation is in `ScreenTranslator/Services/Translation/OllamaTranslationProvider.swift`. The endpoint defaults to `http://localhost:11434/api/chat`.
 
-### 3. Update the translation cache version
+### 3. Keep the translation cache version aligned with your model
 
-In `ScreenTranslator/ScreenCaptureService.swift`, locate the initialization of `TranslationCoordinator` and change:
-
-```swift
-version: "ollama-gemma4-1"
-```
-
-To:
-
-```swift
-version: "ollama-qwen3-8b-1"
-```
-
-The version identifier is part of the translation cache key. The current cache is in memory; updating the identifier keeps the configuration consistent with the selected model.
+The cache version in the composition root is part of the translation cache key. Change it when changing the model or prompt behavior. A new provider can implement the existing `TranslationProvider` protocol and be injected here without changing the toolbar, menu, OCR, or session controller.
 
 ### 4. Rebuild and run
 
@@ -241,7 +255,7 @@ Screen capture and OCR are performed locally. The default provider sends recogni
 
 ## Tests
 
-The project includes unit tests for document OCR, translation caching, text tracking, frame comparison, incremental translation, obsolete results, and overlay behavior, as well as a UI test target. `SubtitleInputAssemblerTests.swift` adds tests for stable subtitle identity, changed subtitle identity, reading order, and clearing/resetting subtitle input. Run tests using **Product → Test** (`⌘U`) in Xcode. Subtitle window rendering, resizing, capture lifecycle, and full-screen behavior should also be checked manually on macOS.
+The project includes unit tests for document OCR, translation caching, text tracking, frame comparison, incremental translation, obsolete results, and overlay behavior, as well as a UI test target. `SubtitleInputAssemblerTests.swift` adds tests for stable subtitle identity, changed subtitle identity, reading order, and clearing/resetting subtitle input. The overlay regression assertions were updated to reflect the uploaded project’s existing top-left layout rather than the older right-side layout. The refactor also includes dependency-injected unit tests for shared state, live language changes, region selection/cancellation, permission denial, capture failure, canceled startup, resizing, obsolete callbacks, OCR independence, mode routing, and existing preference keys. Run tests using **Product → Test** (`⌘U`) in Xcode. The original project and test deployment settings are retained. The exported refactor was statically checked, but macOS/Xcode compilation and runtime tests were not available in the preparation environment. See ARCHITECTURE.md for manual regression checks.
 
 ## Current limitations
 

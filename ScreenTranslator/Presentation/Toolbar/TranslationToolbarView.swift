@@ -3,11 +3,13 @@ import AppKit
 /// Compact horizontal toolbar. No capture or translation work is performed here.
 @MainActor
 final class TranslationToolbarView: NSVisualEffectView {
-    private(set) var configuration = TranslationToolbarConfiguration.load()
+    private var sessionState = TranslationSessionState(configuration: TranslationConfiguration(
+        scope: .selectedRegion, mode: .general, targetLanguage: .traditionalChinese
+    ))
 
-    var onPrimaryAction: ((TranslationToolbarConfiguration) -> Void)?
-    var onScopeChange: ((TranslationToolbarConfiguration) -> Void)?
-    var onModeChange: ((TranslationToolbarConfiguration) -> Void)?
+    var onPrimaryAction: (() -> Void)?
+    var onScopeChange: ((TranslationConfiguration.CaptureScope) -> Void)?
+    var onModeChange: ((TranslationMode) -> Void)?
     var onLanguageChange: ((TranslationTarget) -> Void)?
     var onClose: (() -> Void)?
 
@@ -49,13 +51,18 @@ final class TranslationToolbarView: NSVisualEffectView {
         scopeControl.action = #selector(scopeChanged)
         scopeControl.setAccessibilityLabel(String(localized: "Capture Region"))
 
-        modeControl.segmentCount = 2
+        let modes = TranslationMode.allCases
+        modeControl.segmentCount = modes.count
         modeControl.trackingMode = .selectOne
         modeControl.segmentStyle = .rounded
-        modeControl.setLabel(String(localized: "General Mode"), forSegment: 0)
-        modeControl.setLabel(String(localized: "Subtitle Mode"), forSegment: 1)
-        modeControl.setImage(NSImage(systemSymbolName: "text.viewfinder", accessibilityDescription: nil), forSegment: 0)
-        modeControl.setImage(NSImage(systemSymbolName: "captions.bubble", accessibilityDescription: nil), forSegment: 1)
+        let modeSymbols: [TranslationMode: String] = [
+            .general: "text.viewfinder",
+            .subtitle: "captions.bubble"
+        ]
+        for (index, mode) in modes.enumerated() {
+            modeControl.setLabel(mode.displayName, forSegment: index)
+            modeControl.setImage(NSImage(systemSymbolName: modeSymbols[mode] ?? "text.viewfinder", accessibilityDescription: nil), forSegment: index)
+        }
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
         modeControl.setAccessibilityLabel(String(localized: "Translation Mode"))
@@ -110,7 +117,7 @@ final class TranslationToolbarView: NSVisualEffectView {
 
         // Account for localized labels instead of assuming a fixed English width.
         contentStack.setContentHuggingPriority(.required, for: .horizontal)
-        reload(configuration: configuration, isCapturing: false)
+        reload(state: sessionState)
     }
 
     private func group(_ title: String, control: NSView) -> NSStackView {
@@ -131,57 +138,43 @@ final class TranslationToolbarView: NSVisualEffectView {
         return NSSize(width: ceil(size.width + 32), height: max(72, ceil(size.height + 24)))
     }
 
-    func reload(configuration: TranslationToolbarConfiguration, isCapturing: Bool) {
-        self.configuration = configuration
+    func reload(state: TranslationSessionState) {
+        self.sessionState = state
+        let configuration = state.configuration
         scopeControl.selectedSegment = configuration.scope == .fullScreen ? 0 : 1
-        modeControl.selectedSegment = configuration.mode == .general ? 0 : 1
+        modeControl.selectedSegment = TranslationMode.allCases.firstIndex(of: configuration.mode) ?? 0
         if let index = languageControl.itemArray.firstIndex(where: {
             ($0.representedObject as? String) == configuration.targetLanguage.rawValue
         }) {
             languageControl.selectItem(at: index)
         }
-        // Finish the current capture before changing its geometry or mode.
-        scopeControl.isEnabled = !isCapturing
-        modeControl.isEnabled = !isCapturing
-        primaryButton.title = isCapturing
+        scopeControl.isEnabled = state.canChangeCaptureOptions
+        modeControl.isEnabled = state.canChangeCaptureOptions
+        primaryButton.isEnabled = state.canStart || state.isActive
+        primaryButton.title = state.isActive || state.phase == .stopping
             ? String(localized: "Stop")
             : String(localized: "Start")
-        primaryButton.bezelColor = isCapturing ? .systemRed : .systemBlue
+        primaryButton.bezelColor = state.isActive ? .systemRed : .systemBlue
     }
 
     @objc private func scopeChanged() {
-        configuration.selectScope(
-            scopeControl.selectedSegment == 0
-                ? .fullScreen
-                : .selectedRegion
-        )
-
-        reload(configuration: configuration, isCapturing: false)
-
-        onScopeChange?(configuration)
+        onScopeChange?(scopeControl.selectedSegment == 0 ? .fullScreen : .selectedRegion)
     }
 
     @objc private func modeChanged() {
-        configuration.selectMode(
-            modeControl.selectedSegment == 0
-                ? .general
-                : .subtitle
-        )
-
-        reload(configuration: configuration, isCapturing: false)
-
-        onModeChange?(configuration)
+        let index = modeControl.selectedSegment
+        guard TranslationMode.allCases.indices.contains(index) else { return }
+        onModeChange?(TranslationMode.allCases[index])
     }
 
     @objc private func languageChanged() {
         guard let raw = languageControl.selectedItem?.representedObject as? String,
               let language = TranslationTarget(rawValue: raw) else { return }
-        configuration.selectLanguage(language)
         onLanguageChange?(language)
     }
 
     @objc private func primaryPressed() {
-        onPrimaryAction?(configuration)
+        onPrimaryAction?()
     }
 
     @objc private func closePressed() {

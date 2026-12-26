@@ -1,17 +1,15 @@
 import Carbon
 
 /// Registers a single system-wide hotkey without an Accessibility event tap.
-/// Ctrl+Shift+T avoids intercepting Option+T, which can type a character.
+/// Default: Command + Shift + Y, preserving the uploaded project setting.
 @MainActor
 final class GlobalShortcutManager {
-    static let shared = GlobalShortcutManager()
     static let displayShortcut = "⌘⇧Y"
 
     private var hotKeyRef: EventHotKeyRef?
     private var eventHandlerRef: EventHandlerRef?
     private var onPress: (() -> Void)?
 
-    private init() {}
 
     @discardableResult
     func register(onPress: @escaping () -> Void) -> Bool {
@@ -25,8 +23,8 @@ final class GlobalShortcutManager {
 
         let status = InstallEventHandler(
             GetApplicationEventTarget(),
-            { _, event, _ in
-                guard let event else { return OSStatus(eventNotHandledErr) }
+            { _, event, context in
+                guard let event, let context else { return OSStatus(eventNotHandledErr) }
                 var id = EventHotKeyID()
                 let readStatus = GetEventParameter(
                     event,
@@ -42,14 +40,13 @@ final class GlobalShortcutManager {
                       id.id == 1 else {
                     return OSStatus(eventNotHandledErr)
                 }
-                Task { @MainActor in
-                    GlobalShortcutManager.shared.invoke()
-                }
+                let manager = Unmanaged<GlobalShortcutManager>.fromOpaque(context).takeUnretainedValue()
+                Task { @MainActor in manager.invoke() }
                 return noErr
             },
             1,
             &eventType,
-            nil,
+            Unmanaged.passUnretained(self).toOpaque(),
             &eventHandlerRef
         )
 

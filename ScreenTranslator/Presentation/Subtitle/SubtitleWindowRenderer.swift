@@ -3,10 +3,8 @@ import AppKit
 /// Reuses the existing OverlayRenderer interface, but owns an independent window.
 @MainActor
 final class SubtitleWindowRenderer: OverlayRenderer {
-    static let shared = SubtitleWindowRenderer()
     private var controller: SubtitleWindowController?
 
-    private init() {}
 
     func start() {
         if controller == nil {

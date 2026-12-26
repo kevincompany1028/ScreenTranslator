@@ -1,4 +1,5 @@
-import AppKit
+import Foundation
+import CoreGraphics
 
 /// Converts the selected subtitle region into a single translation input.
 /// Every distinct subtitle gets a new identity, so the existing coordinator

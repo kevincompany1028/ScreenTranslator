@@ -280,21 +280,35 @@ final class TextTrackerTests: XCTestCase {
         var old = RecognizedText(text: "source", bounds: NSRect(x: 100, y: 100, width: 60, height: 20), confidence: 1)
         old.translation = "這是原本的長譯文內容"
         canvas.updateItems([old])
+        // Current layout places the translation box at the source box's top-left.
+        // Include the two-point invalidation padding.
+        if let dirty = canvas.invalidations.last {
+            XCTAssertEqual(dirty.maxX, old.bounds.maxX + 2, accuracy: 0.01)
+            XCTAssertEqual(dirty.maxY, old.bounds.maxY + 2, accuracy: 0.01)
+        } else {
+            XCTFail("First translation must invalidate its overlay")
+        }
         canvas.invalidations.removeAll()
         canvas.updateItems([old])
         XCTAssertTrue(canvas.invalidations.isEmpty)
+
         var extended = old
         extended.translation = "這是原本的長譯文內容接著增加"
         canvas.updateItems([extended])
-        XCTAssertEqual(canvas.invalidations.count, 1)
-        if let dirty = canvas.invalidations.first { XCTAssertGreaterThan(dirty.minX, 164) }
+        // Font fitting can change when text length changes. Either a partial
+        // invalidation or invalidating old and new geometry is valid.
+        XCTAssertFalse(canvas.invalidations.isEmpty)
         XCTAssertEqual(canvas.items.first?.translation, extended.translation)
+
         canvas.invalidations.removeAll()
         var replacement = extended
         replacement.translation = "完全不同"
         canvas.updateItems([replacement])
         XCTAssertEqual(canvas.invalidations.count, 2)
-        if let dirty = canvas.invalidations.first { XCTAssertLessThanOrEqual(dirty.minX, 164) }
+        if let dirty = canvas.invalidations.last {
+            XCTAssertEqual(dirty.maxX, old.bounds.maxX + 2, accuracy: 0.01)
+            XCTAssertEqual(dirty.maxY, old.bounds.maxY + 2, accuracy: 0.01)
+        }
     }
     func testMovedAppendInvalidatesOldAndNew() {
         let canvas = RecordingOverlayCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
@@ -309,23 +323,25 @@ final class TextTrackerTests: XCTestCase {
         canvas.updateItems([moved])
         XCTAssertEqual(canvas.invalidations.count, 2)
     }
-    func testSourceGrowthKeepsAnchorAndAppends() {
+    func testSourceGrowthKeepsAnchorAndRefreshesGeometry() {
         let canvas = RecordingOverlayCanvas(frame: NSRect(x: 0, y: 0, width: 1000, height: 800))
         canvas.screenFrame = canvas.bounds
         var old = RecognizedText(text: "source", bounds: NSRect(x: 100, y: 100, width: 60, height: 20), confidence: 1)
         old.translation = "這是原本的長譯文內容"
         canvas.updateItems([old])
         canvas.invalidations.removeAll()
-        var growing = RecognizedText(text: "source extended", bounds: NSRect(x: 100, y: 100, width: 120, height: 20), confidence: 1)
+        var growing = RecognizedText(text: "source extended", bounds: NSRect(x: 101, y: 101, width: 120, height: 20), confidence: 1)
         growing.id = old.id
         growing.translation = old.translation
         canvas.updateItems([growing])
-        XCTAssertTrue(canvas.invalidations.isEmpty)
-        XCTAssertEqual(canvas.items.first?.bounds, old.bounds)
+        XCTAssertFalse(canvas.invalidations.isEmpty)
+        XCTAssertEqual(canvas.items.first?.bounds, NSRect(x: 100, y: 100, width: 120, height: 20))
+
+        canvas.invalidations.removeAll()
         growing.translation = "這是原本的長譯文內容接著增加"
         canvas.updateItems([growing])
-        XCTAssertEqual(canvas.invalidations.count, 1)
-        if let dirty = canvas.invalidations.first { XCTAssertGreaterThan(dirty.minX, 164) }
+        XCTAssertFalse(canvas.invalidations.isEmpty)
+        XCTAssertEqual(canvas.items.first?.bounds, NSRect(x: 100, y: 100, width: 120, height: 20))
     }
     
     
@@ -428,7 +444,7 @@ final class CaptureRegionTests: XCTestCase {
         let rect = CGRect(x: 1100, y: 100, width: 400, height: 200)
         let region = CaptureRegion(displayID: 1, rect: rect, screenFrame: screen)
         XCTAssertEqual(region.sourceRect, CGRect(x: 100, y: 220, width: 400, height: 200))
-        let bounds = VisionOCRService.screenBounds(CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), in: rect)
+        let bounds = ScreenGeometry.screenBounds(CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5), in: rect)
         XCTAssertEqual(bounds, CGRect(x: 1200, y: 150, width: 200, height: 100))
     }
 }

@@ -2,9 +2,9 @@ import XCTest
 @testable import ScreenTranslator
 
 @MainActor
-final class TranslationToolbarConfigurationTests: XCTestCase {
+final class TranslationConfigurationTests: XCTestCase {
     func testSubtitleModeAlwaysUsesSelectedRegion() {
-        let configuration = TranslationToolbarConfiguration(
+        let configuration = TranslationConfiguration(
             scope: .fullScreen,
             mode: .subtitle,
             targetLanguage: .english
@@ -14,7 +14,7 @@ final class TranslationToolbarConfigurationTests: XCTestCase {
     }
 
     func testSelectingFullScreenWhileInSubtitleModeSwitchesToGeneral() {
-        var configuration = TranslationToolbarConfiguration(
+        var configuration = TranslationConfiguration(
             scope: .selectedRegion,
             mode: .subtitle,
             targetLanguage: .traditionalChinese
@@ -25,7 +25,7 @@ final class TranslationToolbarConfigurationTests: XCTestCase {
     }
 
     func testSelectingSubtitleModeSwitchesScopeToSelectedRegion() {
-        var configuration = TranslationToolbarConfiguration(
+        var configuration = TranslationConfiguration(
             scope: .fullScreen,
             mode: .general,
             targetLanguage: .japanese
@@ -36,7 +36,7 @@ final class TranslationToolbarConfigurationTests: XCTestCase {
     }
 
     func testChangingLanguageDoesNotAlterCaptureScopeOrMode() {
-        var configuration = TranslationToolbarConfiguration(
+        var configuration = TranslationConfiguration(
             scope: .selectedRegion,
             mode: .subtitle,
             targetLanguage: .english

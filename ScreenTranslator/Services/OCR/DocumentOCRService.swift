@@ -2,12 +2,12 @@ import AppKit
 import Vision
 
 @available(macOS 26.0, *)
-struct DocumentOCRService: OCRService {
-    func recognize(_ frame: CapturedFrame) async throws -> [RecognizedText] {
-        guard let screen = await MainActor.run(body: { VisionOCRService.screenFrame(for: frame.displayID) }) else {
+nonisolated struct DocumentOCRService: OCRService, Sendable {
+    @MainActor func recognize(_ frame: CapturedFrame) async throws -> [RecognizedText] {
+        guard let screen = frame.captureRect ?? ScreenGeometry.screenFrame(for: frame.displayID) else {
             throw OCRFailure.displayUnavailable
         }
-        return try await recognize(frame, screenFrame: frame.captureRect ?? screen)
+        return try await recognize(frame, screenFrame: screen)
     }
 
     @concurrent func recognize(_ frame: CapturedFrame, screenFrame: CGRect) async throws -> [RecognizedText] {
@@ -24,7 +24,7 @@ struct DocumentOCRService: OCRService {
                 let confidences = paragraph.lines.map(\.confidence)
                 let confidence = confidences.isEmpty ? observation.confidence : confidences.reduce(0, +) / Float(confidences.count)
                 let box = paragraph.boundingRegion.normalizedPath.boundingBoxOfPath
-                let item = RecognizedText(text: text, bounds: VisionOCRService.screenBounds(box, in: screenFrame), confidence: confidence, sourceLineCount: paragraph.lines.count)
+                let item = RecognizedText(text: text, bounds: ScreenGeometry.screenBounds(box, in: screenFrame), confidence: confidence, sourceLineCount: paragraph.lines.count)
                 return (item, max(1, paragraph.lines.count))
             }
         }

@@ -1040,6 +1040,7 @@
       }
     },
     "Total translation time: %.2f seconds" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
@@ -1068,6 +1069,7 @@
       }
     },
     "Total translation time: Pending" : {
+      "extractionState" : "stale",
       "localizations" : {
         "ja" : {
           "stringUnit" : {
