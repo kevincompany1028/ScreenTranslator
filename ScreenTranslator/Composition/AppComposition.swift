@@ -46,7 +46,7 @@ final class AppComposition {
         self.shortcut = shortcut
         menu = MenuBarController(session: session, metrics: metrics, permission: permission,
                                  preview: preview, shortcutLabel: GlobalShortcutManager.displayShortcut,
-                                 openToolbar: { [weak toolbar] in toolbar?.toggle() })
+                                 openToolbar: { [weak toolbar] in toolbar?.show() })
         errorObservation = session.errorPublisher.sink { error in
             // Present after the current state transition / UI action has returned.
             Task { @MainActor in
@@ -59,7 +59,7 @@ final class AppComposition {
 
     func install() {
         menu.install()
-        shortcut.register { [weak toolbar] in toolbar?.toggle() }
+        shortcut.register { [weak toolbar] in toolbar?.show() }
     }
 
     func unregisterShortcut() { shortcut.unregister() }

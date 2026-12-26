@@ -58,11 +58,14 @@ final class RegionBorderController: RegionBorderDisplaying {
     var isVisible: Bool { border?.isVisible == true }
     private var border: NSPanel?
     private var close: NSPanel?
+    private var move: NSPanel?
     private var handles: [NSPanel] = []
     private var region: CaptureRegion?
     private var dragOrigin: CaptureRegion?
     private var onResize: ((CaptureRegion) -> Void)?
-    private var generation = 0
+    private let controlHeight: CGFloat = 24
+    private let moveWidth: CGFloat = 44
+    private let controlGap: CGFloat = 4
     private let edges: [RegionResizeEdges] = [[.left, .bottom], .bottom, [.right, .bottom], .right, [.right, .top], .top, [.left, .top], .left]
     private func panel(frame: NSRect, ignoresMouse: Bool) -> NSPanel {
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -89,16 +92,34 @@ final class RegionBorderController: RegionBorderDisplaying {
         let r = region.rect, screen = region.screenFrame
         border?.setFrame(r, display: true)
         for (panel, frame) in zip(handles, handleFrames(r)) { panel.setFrame(frame, display: true) }
-        let x: CGFloat, y: CGFloat
-        if r.maxY + 24 <= screen.maxY {
-            x = min(r.minX, screen.maxX - 24); y = r.maxY
-        } else if r.minX - 24 >= screen.minX {
-            x = r.minX - 24; y = max(screen.minY, r.maxY - 24)
+        // Keep both controls on-screen, separate from the eight resize handles.
+        // Prefer the top of the rectangle, then the bottom, then just inside
+        // the top edge when the rectangle fills most of the display.
+        let groupWidth = controlHeight + controlGap + moveWidth
+        let x = max(screen.minX, min(r.midX - groupWidth / 2, screen.maxX - groupWidth))
+        let y: CGFloat
+        if r.maxY + controlGap + controlHeight <= screen.maxY {
+            y = r.maxY + controlGap
+        } else if r.minY - controlGap - controlHeight >= screen.minY {
+            y = r.minY - controlGap - controlHeight
         } else {
-            x = min(r.minX + 12, screen.maxX - 24); y = max(screen.minY, r.maxY - 24)
+            y = max(screen.minY, r.maxY - 12 - controlGap - controlHeight)
         }
-        close?.setFrame(NSRect(x: x, y: y, width: 24, height: 24), display: true)
+        close?.setFrame(NSRect(x: x, y: y, width: controlHeight, height: controlHeight), display: true)
+        move?.setFrame(NSRect(x: x + controlHeight + controlGap, y: y,
+                              width: moveWidth, height: controlHeight), display: true)
     }
+
+    private func beginDrag() { dragOrigin = region }
+
+    private func finishDrag() {
+        guard let origin = dragOrigin, let current = region else { return }
+        dragOrigin = nil
+        // Both movement and resizing use the same existing geometry callback.
+        // A live capture restarts once at mouse-up, rather than on every drag event.
+        if origin.rect != current.rect { onResize?(current) }
+    }
+
     func show(_ region: CaptureRegion, onResize: @escaping (CaptureRegion) -> Void) {
         hide()
         self.region = region; self.onResize = onResize
@@ -108,34 +129,52 @@ final class RegionBorderController: RegionBorderDisplaying {
         for (edge, frame) in zip(edges, handleFrames(region.rect)) {
             let handle = panel(frame: frame, ignoresMouse: false)
             let view = RegionResizeView(edges: edge)
-            view.onBegin = { [weak self] in self?.dragOrigin = self?.region }
+            view.onBegin = { [weak self] in self?.beginDrag() }
             view.onDrag = { [weak self] delta in
                 guard let self, let origin = self.dragOrigin else { return }
                 self.region = origin.resized(edges: edge, delta: delta)
                 self.layout()
             }
-            view.onEnd = { [weak self] in
-                guard let self, let origin = self.dragOrigin, let current = self.region else { return }
-                self.dragOrigin = nil
-                if origin.rect != current.rect { self.onResize?(current) }
-            }
+            view.onEnd = { [weak self] in self?.finishDrag() }
             handle.contentView = view; handles.append(handle); handle.orderFrontRegardless()
         }
-        let button = panel(frame: NSRect(x: 0, y: 0, width: 24, height: 24), ignoresMouse: false)
-        let view = RegionCloseView(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
+        let closeFrame = NSRect(x: 0, y: 0, width: controlHeight, height: controlHeight)
+        let button = panel(frame: closeFrame, ignoresMouse: false)
+        let view = RegionCloseView(frame: closeFrame)
         view.onClose = { [weak self] in self?.hide() }
-        button.contentView = view; close = button; layout(); button.orderFrontRegardless()
-        let token = generation
-        for step in 1...6 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + Double(step) * 0.25) { [weak self] in
-                guard let self, self.generation == token else { return }
-                self.border?.alphaValue = step.isMultiple(of: 2) ? 1 : 0
-            }
+        button.contentView = view
+        close = button
+
+        let moveFrame = NSRect(x: 0, y: 0, width: moveWidth, height: controlHeight)
+        let movePanel = panel(frame: moveFrame, ignoresMouse: false)
+        let moveView = RegionMoveHandleView(frame: moveFrame)
+        moveView.onBegin = { [weak self] in self?.beginDrag() }
+        moveView.onDrag = { [weak self] delta in
+            guard let self, let origin = self.dragOrigin else { return }
+            self.region = origin.moved(by: delta)
+            self.layout()
         }
+        moveView.onEnd = { [weak self] in self?.finishDrag() }
+        movePanel.contentView = moveView
+        move = movePanel
+
+        // Show a stable border immediately, without the previous flashing animation.
+        layout()
+        button.orderFrontRegardless()
+        movePanel.orderFrontRegardless()
     }
+
     func hide() {
-        generation += 1
-        border?.orderOut(nil); close?.orderOut(nil); handles.forEach { $0.orderOut(nil) }
-        border = nil; close = nil; handles = []; region = nil; dragOrigin = nil; onResize = nil
+        border?.orderOut(nil)
+        close?.orderOut(nil)
+        move?.orderOut(nil)
+        handles.forEach { $0.orderOut(nil) }
+        border = nil
+        close = nil
+        move = nil
+        handles = []
+        region = nil
+        dragOrigin = nil
+        onResize = nil
     }
 }

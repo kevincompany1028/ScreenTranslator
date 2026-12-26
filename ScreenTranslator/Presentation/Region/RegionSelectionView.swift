@@ -1,52 +1,67 @@
 import AppKit
 
+/// Drag handle for the editable selection frame. The former full-screen dimming
+/// view is intentionally replaced by this small, nonactivating control.
 @MainActor
-final class RegionSelectionWindow: NSWindow {
-    override var canBecomeKey: Bool { true }
-}
+final class RegionMoveHandleView: NSView {
+    var onBegin: (() -> Void)?
+    var onDrag: ((CGPoint) -> Void)?
+    var onEnd: (() -> Void)?
+    private var dragStart: CGPoint?
 
-@MainActor
-final class RegionSelectionView: NSView {
-    var onFinish: ((CGRect?) -> Void)?
-    private var startPoint: NSPoint?
-    private var selection: CGRect?
-    override var acceptsFirstResponder: Bool { true }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
-    private func point(_ event: NSEvent) -> NSPoint {
-        let p = convert(event.locationInWindow, from: nil)
-        return NSPoint(x: min(max(p.x, bounds.minX), bounds.maxX), y: min(max(p.y, bounds.minY), bounds.maxY))
-    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
     override func mouseDown(with event: NSEvent) {
-        startPoint = point(event)
-        selection = nil
-        needsDisplay = true
+        dragStart = NSEvent.mouseLocation
+        NSCursor.closedHand.set()
+        onBegin?()
     }
+
     override func mouseDragged(with event: NSEvent) {
-        guard let startPoint else { return }
-        let end = point(event)
-        selection = CGRect(x: min(startPoint.x, end.x), y: min(startPoint.y, end.y), width: abs(end.x - startPoint.x), height: abs(end.y - startPoint.y))
-        needsDisplay = true
+        guard let dragStart else { return }
+        let current = NSEvent.mouseLocation
+        onDrag?(CGPoint(x: current.x - dragStart.x, y: current.y - dragStart.y))
+        NSCursor.closedHand.set()
     }
+
     override func mouseUp(with event: NSEvent) {
+        guard dragStart != nil else { return }
         mouseDragged(with: event)
-        startPoint = nil
-        guard let selection, selection.width >= 4, selection.height >= 4 else { self.selection = nil; needsDisplay = true; return }
-        onFinish?(selection.integral.intersection(bounds))
+        dragStart = nil
+        NSCursor.openHand.set()
+        onEnd?()
     }
-    override func keyDown(with event: NSEvent) {
-        if event.keyCode == 53 { onFinish?(nil) } else { super.keyDown(with: event) }
-    }
+
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.black.withAlphaComponent(0.3).setFill()
-        bounds.fill()
-        if let selection {
-            NSGraphicsContext.current?.cgContext.clear(selection)
-            NSColor.white.setStroke()
-            let path = NSBezierPath(rect: selection)
-            path.lineWidth = 2
-            path.stroke()
-        }
-        let message = "拖曳指定翻譯區域，按 Esc 取消" as NSString
-        message.draw(at: NSPoint(x: 24, y: bounds.maxY - 50), withAttributes: [.font: NSFont.systemFont(ofSize: 18, weight: .medium), .foregroundColor: NSColor.white])
+        NSColor.systemBlue.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1),
+                     xRadius: 6, yRadius: 6).fill()
+
+        // Four-way arrow, drawn directly so it does not require new UI strings.
+        let x = bounds.midX, y = bounds.midY
+        let path = NSBezierPath()
+        path.lineWidth = 1.5
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.move(to: NSPoint(x: x - 8, y: y))
+        path.line(to: NSPoint(x: x + 8, y: y))
+        path.move(to: NSPoint(x: x, y: y - 8))
+        path.line(to: NSPoint(x: x, y: y + 8))
+
+        path.move(to: NSPoint(x: x - 4, y: y - 3))
+        path.line(to: NSPoint(x: x - 8, y: y))
+        path.line(to: NSPoint(x: x - 4, y: y + 3))
+        path.move(to: NSPoint(x: x + 4, y: y - 3))
+        path.line(to: NSPoint(x: x + 8, y: y))
+        path.line(to: NSPoint(x: x + 4, y: y + 3))
+        path.move(to: NSPoint(x: x - 3, y: y + 4))
+        path.line(to: NSPoint(x: x, y: y + 8))
+        path.line(to: NSPoint(x: x + 3, y: y + 4))
+        path.move(to: NSPoint(x: x - 3, y: y - 4))
+        path.line(to: NSPoint(x: x, y: y - 8))
+        path.line(to: NSPoint(x: x + 3, y: y - 4))
+        NSColor.white.setStroke()
+        path.stroke()
     }
 }

@@ -4,10 +4,10 @@ import Combine
 
 @MainActor
 private final class TranslationToolbarPanel: NSPanel {
-    var onEscape: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
-    override func cancelOperation(_ sender: Any?) { onEscape?() }
+    // Only the toolbar's X button dismisses it during normal operation.
+    override func cancelOperation(_ sender: Any?) {}
 }
 
 /// UI adapter: uses only the session interface and watches shared state.
@@ -27,12 +27,8 @@ final class TranslationToolbarController {
         }
     }
 
-    func toggle() {
-        if panel?.isVisible == true { hide() } else { show() }
-    }
-
+    /// Open or bring the toolbar to the front. Never hide it on a second request.
     func show() {
-        guard !requestInProgress, !session.state.isSelectingRegion else { return }
         if panel == nil { createPanel() }
         guard let panel, let toolbarView else { return }
         toolbarView.reload(state: session.state)
@@ -59,13 +55,13 @@ final class TranslationToolbarController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.level = .floating
         panel.isFloatingPanel = true
+        // Translation results use the floating level. Keep the controls above them.
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.contentView = view
-        panel.onEscape = { [weak self] in self?.hide() }
         view.onClose = { [weak self] in self?.hide() }
         view.onPrimaryAction = { [weak self] in self?.performPrimaryAction() }
         view.onScopeChange = { [weak self] scope in self?.selectScope(scope) }
@@ -92,7 +88,6 @@ final class TranslationToolbarController {
         }
         requestInProgress = true
         let selecting = scope == .selectedRegion
-        if selecting { hide() }
         Task { @MainActor [weak self] in
             guard let self else { return }
             if selecting {
@@ -101,7 +96,8 @@ final class TranslationToolbarController {
                 await session.useFullScreen()
             }
             requestInProgress = false
-            if selecting { show() } else { refreshIfVisible(session.state) }
+            // The region appears immediately; keep the toolbar visible.
+            refreshIfVisible(session.state)
         }
     }
 
@@ -113,7 +109,6 @@ final class TranslationToolbarController {
         requestInProgress = true
         let wasRunning = session.state.phase == .running
         let needsSelection = mode.requiresRegion && !session.state.hasSelectedRegion
-        if needsSelection { hide() }
         Task { @MainActor [weak self] in
             guard let self else { return }
             await session.setMode(mode)
@@ -123,7 +118,7 @@ final class TranslationToolbarController {
                 _ = await session.selectRegion()
             }
             requestInProgress = false
-            if needsSelection { show() } else { refreshIfVisible(session.state) }
+            refreshIfVisible(session.state)
         }
     }
 
@@ -131,11 +126,13 @@ final class TranslationToolbarController {
         guard !requestInProgress else { return }
         if session.state.isActive {
             requestInProgress = true
-            hide()
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                defer {
+                    requestInProgress = false
+                    refreshIfVisible(session.state)
+                }
                 await session.stop()
-                requestInProgress = false
             }
             return
         }
@@ -145,13 +142,15 @@ final class TranslationToolbarController {
             selectScope(.selectedRegion)
             return
         }
-        // Keep startup separate from region/stop requests so the hotkey can
-        // reopen the toolbar and offer Stop even while capture is starting.
+        // Keep startup separate so Stop is available while capture is starting.
+        // The session publisher updates the visible toolbar automatically.
         startRequestInProgress = true
-        hide()
         Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { startRequestInProgress = false }
+            defer {
+                startRequestInProgress = false
+                refreshIfVisible(session.state)
+            }
             do {
                 try await session.start()
             } catch is CancellationError {
@@ -159,8 +158,8 @@ final class TranslationToolbarController {
             } catch TranslationSessionError.busy {
                 // Another control surface won the start request.
             } catch {
-                // Unexpected errors are presented once via session.errorPublisher.
-                if session.state.phase == .idle { show() }
+                // Unexpected errors are presented via session.errorPublisher.
+                // Never reopen a toolbar the user explicitly closed.
             }
         }
     }

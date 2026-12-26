@@ -196,6 +196,22 @@ final class TranslationSessionControllerTests: XCTestCase {
         await f.session.stop()
     }
 
+    func testMoveBeforeStartCapturesAdjustedRegionWithoutStartingEarly() async throws {
+        let f = makeFixture()
+        let chosen = region()
+        f.selector.next = chosen
+        _ = await f.session.selectRegion()
+
+        let moved = chosen.moved(by: CGPoint(x: 50, y: 20))
+        f.border.onResize?(moved)
+        XCTAssertEqual(f.session.state.phase, .idle)
+        XCTAssertTrue(f.capture.startRegions.isEmpty)
+
+        try await f.session.start()
+        XCTAssertEqual(f.capture.startRegions, [moved])
+        await f.session.stop()
+    }
+
     func testCancellationPreservesEarlierRegion() async throws {
         let f = makeFixture()
         f.selector.next = region()

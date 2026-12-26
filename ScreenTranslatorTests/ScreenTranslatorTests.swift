@@ -472,3 +472,45 @@ final class RegionResizeTests: XCTestCase {
         XCTAssertEqual(region.resized(edges: [.left, .top], delta: CGPoint(x: 1000, y: -1000)).rect, CGRect(x: 596, y: 100, width: 4, height: 4))
     }
 }
+
+
+final class RegionMovementTests: XCTestCase {
+    func testDefaultRegionIsCenteredInVisibleScreen() throws {
+        let screen = CGRect(x: 100, y: -200, width: 1200, height: 800)
+        let visible = CGRect(x: 100, y: -160, width: 1200, height: 750)
+        let region = try XCTUnwrap(CaptureRegion.centered(displayID: 42,
+                                                         screenFrame: screen,
+                                                         visibleFrame: visible))
+        XCTAssertEqual(region.displayID, 42)
+        XCTAssertEqual(region.screenFrame, screen)
+        XCTAssertEqual(region.rect, CGRect(x: 340, y: 65, width: 720, height: 300))
+        XCTAssertTrue(visible.contains(region.rect))
+    }
+
+    func testCenteredRegionFallsBackToScreenIfVisibleFrameIsUnavailable() throws {
+        let screen = CGRect(x: 100, y: -200, width: 1200, height: 800)
+        let region = try XCTUnwrap(CaptureRegion.centered(displayID: 1,
+                                                         screenFrame: screen,
+                                                         visibleFrame: .zero))
+        XCTAssertEqual(region.rect, CGRect(x: 340, y: 40, width: 720, height: 320))
+        XCTAssertNil(CaptureRegion.centered(displayID: 1, screenFrame: .zero, visibleFrame: .zero))
+    }
+
+    func testMovePreservesSizeAndCoordinates() {
+        let screen = CGRect(x: 100, y: -200, width: 1200, height: 720)
+        let origin = CaptureRegion(displayID: 9,
+                                   rect: CGRect(x: 200, y: 100, width: 400, height: 200),
+                                   screenFrame: screen)
+        let moved = origin.moved(by: CGPoint(x: 50, y: -100))
+        XCTAssertEqual(moved.rect, CGRect(x: 250, y: 0, width: 400, height: 200))
+        XCTAssertEqual(moved.sourceRect, CGRect(x: 150, y: 320, width: 400, height: 200))
+        XCTAssertEqual(moved.displayID, origin.displayID)
+        XCTAssertEqual(moved.screenFrame, origin.screenFrame)
+        XCTAssertEqual(moved.rect.size, origin.rect.size)
+
+        XCTAssertEqual(origin.moved(by: CGPoint(x: -2000, y: -2000)).rect,
+                       CGRect(x: 100, y: -200, width: 400, height: 200))
+        XCTAssertEqual(origin.moved(by: CGPoint(x: 2000, y: 2000)).rect,
+                       CGRect(x: 900, y: 320, width: 400, height: 200))
+    }
+}
