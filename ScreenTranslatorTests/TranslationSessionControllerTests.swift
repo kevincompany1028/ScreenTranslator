@@ -119,7 +119,8 @@ final class TranslationSessionControllerTests: XCTestCase {
         let preferences: FakePreferences
     }
 
-    private func makeFixture(scope: TranslationConfiguration.CaptureScope = .fullScreen) -> Fixture {
+    private func makeFixture(scope: TranslationConfiguration.CaptureScope = .fullScreen,
+                             validateStart: @escaping () throws -> Void = {}) -> Fixture {
         let capture = FakeCapture()
         let frames = FakeFrames()
         let output = FakeOutput()
@@ -129,7 +130,7 @@ final class TranslationSessionControllerTests: XCTestCase {
         let preferences = FakePreferences(TranslationConfiguration(scope: scope, mode: .general, targetLanguage: .english))
         let session = TranslationSessionController(
             capture: capture, frames: frames, output: output, regionSelector: selector,
-            border: border, permission: permission, preferences: preferences
+            border: border, permission: permission, preferences: preferences, validateStart: validateStart
         )
         return Fixture(session: session, capture: capture, frames: frames, output: output,
                        selector: selector, border: border, permission: permission, preferences: preferences)
@@ -155,6 +156,23 @@ final class TranslationSessionControllerTests: XCTestCase {
         }
         XCTFail("Timed out waiting for session transition")
         return false
+    }
+
+    func testStartRequiresVerifiedModelWhenValidationIsInjected() async {
+        let f = makeFixture(validateStart: { throw ModelSelectionError.selectionRequired })
+        var errors = 0
+        let observation = f.session.errorPublisher.sink { _ in errors += 1 }
+        do {
+            try await f.session.start()
+            XCTFail("Expected missing-model error")
+        } catch ModelSelectionError.selectionRequired {
+            XCTAssertEqual(f.session.state.phase, .idle)
+            XCTAssertTrue(f.capture.startRegions.isEmpty)
+            XCTAssertEqual(errors, 1)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        withExtendedLifetime(observation) {}
     }
 
     func testSharedStateAndLiveLanguageChangeDoNotRestartCapture() async throws {

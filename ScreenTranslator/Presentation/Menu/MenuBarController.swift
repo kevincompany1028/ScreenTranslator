@@ -30,7 +30,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         super.init()
     }
 
-    func install() {
+    func install(additionalMenuItems: [NSMenuItem] = []) {
         guard statusItem == nil else { return }
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "譯"
@@ -50,6 +50,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         addItem(String(localized: "Stop Capture"), action: #selector(stopCapture), to: menu)
         addTargetLanguageMenu(to: menu)
         addTranslationModeMenu(to: menu)
+        // Optional features provide their own menu items; the menu bar does not
+        // need to know their services, state, or implementation.
+        for item in additionalMenuItems { menu.addItem(item) }
         addItem(String(localized: "Toggle Translation Overlay"), action: #selector(toggleOverlay), to: menu)
         addItem(String(localized: "Recheck Permissions"), action: #selector(checkPermission), to: menu)
         addItem(String(localized: "Open Screen Recording Settings"), action: #selector(openSettings), to: menu)

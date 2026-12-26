@@ -12,6 +12,7 @@ final class TranslationSessionController: TranslationSessionControlling {
     private let border: any RegionBorderDisplaying
     private let permission: any ScreenCaptureAuthorizing
     private let preferences: any SessionPreferences
+    private let validateStart: () throws -> Void
 
     private let states: CurrentValueSubject<TranslationSessionState, Never>
     private let errors = PassthroughSubject<Error, Never>()
@@ -25,7 +26,8 @@ final class TranslationSessionController: TranslationSessionControlling {
 
     init(capture: any CaptureService, frames: any FrameProcessing, output: any TranslationOutputProcessing,
          regionSelector: any RegionSelecting, border: any RegionBorderDisplaying,
-         permission: any ScreenCaptureAuthorizing, preferences: any SessionPreferences) {
+         permission: any ScreenCaptureAuthorizing, preferences: any SessionPreferences,
+         validateStart: @escaping () throws -> Void = {}) {
         self.capture = capture
         self.frames = frames
         self.output = output
@@ -33,6 +35,7 @@ final class TranslationSessionController: TranslationSessionControlling {
         self.border = border
         self.permission = permission
         self.preferences = preferences
+        self.validateStart = validateStart
         states = CurrentValueSubject(TranslationSessionState(configuration: preferences.load()))
         frames.onResults = { [weak self] items in
             guard let self, self.state.isActive else { return }
@@ -43,6 +46,12 @@ final class TranslationSessionController: TranslationSessionControlling {
     func start() async throws {
         guard state.canStart else { throw TranslationSessionError.busy }
         guard !state.needsRegion else { throw TranslationSessionError.regionRequired }
+        do {
+            try validateStart()
+        } catch {
+            errors.send(error)
+            throw error
+        }
         generation += 1
         let authorizationToken = generation
         setPhase(.starting)

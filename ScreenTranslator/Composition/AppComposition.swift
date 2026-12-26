@@ -8,6 +8,8 @@ final class AppComposition {
     private let menu: MenuBarController
     private let toolbar: TranslationToolbarController
     private let shortcut: GlobalShortcutManager
+    private let models: ModelSelectionStore
+    private let modelMenu: ModelMenuController
     private var errorObservation: AnyCancellable?
 
     init() {
@@ -19,16 +21,32 @@ final class AppComposition {
             metrics: metrics,
             displayFrame: { ScreenGeometry.screenFrame(for: $0) }
         )
-        // Change the model/provider here; all presentation layers remain unchanged.
+        // A verified model is injected when catalog discovery or selection completes.
         let output = TranslationOutputPipeline(
             handlers: [
                 .general: TranslationModeHandler(input: GeneralInputPreparer(), renderer: TransparentOverlayRenderer()),
                 .subtitle: TranslationModeHandler(input: SubtitleInputAssembler(), renderer: SubtitleWindowRenderer())
             ],
-            provider: OllamaTranslationProvider(model: "gemma4:latest"),
-            cacheVersion: "ollama-gemma4-1",
             metrics: metrics
         )
+        let models = ModelSelectionStore(
+            catalog: OllamaModelCatalogService(),
+            preferences: UserDefaultsModelSelectionPreferences()
+        ) { [weak output] model in
+            guard let output else { return }
+            if let model {
+                // An immutable provider captures the selected model for every request.
+                // Only send think=false to models advertising thinking support.
+                let provider = OllamaTranslationProvider(
+                    model: model.name,
+                    think: model.supportsThinking ? false : nil
+                )
+                output.replaceProvider(provider, cacheVersion: "ollama-translation-v2:\(model.cacheIdentity)")
+            } else {
+                output.replaceProvider(nil, cacheVersion: "unselected")
+            }
+        }
+        let modelMenu = ModelMenuController(store: models, activityPublisher: output.modelActivityPublisher)
         let session = TranslationSessionController(
             capture: ScreenCaptureService(),
             frames: frames,
@@ -36,7 +54,8 @@ final class AppComposition {
             regionSelector: RegionSelectionController(),
             border: RegionBorderController(),
             permission: permission,
-            preferences: UserDefaultsSessionPreferences()
+            preferences: UserDefaultsSessionPreferences(),
+            validateStart: { try models.validateSelection() }
         )
         let toolbar = TranslationToolbarController(session: session)
         let preview = CapturePreviewController(session: session, stream: frames)
@@ -44,6 +63,8 @@ final class AppComposition {
         self.session = session
         self.toolbar = toolbar
         self.shortcut = shortcut
+        self.models = models
+        self.modelMenu = modelMenu
         menu = MenuBarController(session: session, metrics: metrics, permission: permission,
                                  preview: preview, shortcutLabel: GlobalShortcutManager.displayShortcut,
                                  openToolbar: { [weak toolbar] in toolbar?.show() })
@@ -58,7 +79,8 @@ final class AppComposition {
     }
 
     func install() {
-        menu.install()
+        menu.install(additionalMenuItems: [modelMenu.menuItem])
+        Task { @MainActor [models] in await models.refresh() }
         shortcut.register { [weak toolbar] in toolbar?.show() }
     }
 
