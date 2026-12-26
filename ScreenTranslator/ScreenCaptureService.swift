@@ -84,7 +84,30 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
     private var task: Task<Void, Never>?
     private var starting = false
     private var generation = 0
-    private let translator = TranslationCoordinator(cache: TranslationCache(provider: OllamaTranslationProvider()), version: "ollama-gemma4-1", targetLanguage: { TranslationTarget.selected }) { TransparentOverlayRenderer.shared.render($0) }
+    private var activeMode: TranslationMode?
+    private let subtitleInputAssembler = SubtitleInputAssembler()
+
+    private lazy var translator = TranslationCoordinator(
+        cache: TranslationCache(
+            provider: OllamaTranslationProvider()
+        ),
+        version: "ollama-gemma4-1",
+        targetLanguage: { TranslationTarget.selected }
+    ) { [weak self] items in
+
+        guard let mode = self?.activeMode else {
+            return
+        }
+
+        switch mode {
+        case .general:
+            TransparentOverlayRenderer.shared.render(items)
+
+        case .subtitle:
+            SubtitleWindowRenderer.shared.render(items)
+        }
+    }
+
     
     func selectRegion() {
         stop()
@@ -118,15 +141,51 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
 
     func targetLanguageDidChange() { translator.targetLanguageDidChange() }
 
+    
     func start() {
-        if let window { window.makeKeyAndOrderFront(nil); return }
+        if let window {
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
+
         guard !starting else { return }
+
+        let mode = TranslationMode.selected
+
+        // Subtitle Mode requires a capture region.
+        if mode == .subtitle && selectedRegion == nil {
+            selectRegion()
+            return
+        }
+
+        activeMode = mode
+        subtitleInputAssembler.reset()
+
         starting = true
         generation += 1
         let token = generation
         let view = OCRDebugImageView(frame: NSRect(x: 0, y: 0, width: 640, height: 360))
         view.imageScaling = .scaleProportionallyUpOrDown
-        view.onResults = { [weak self] items in self?.translator.update(items) }
+        view.onResults = { [weak self] items in
+
+            guard let self,
+                  self.generation == token
+            else {
+                return
+            }
+
+            switch mode {
+            case .general:
+                self.translator.update(items)
+
+            case .subtitle:
+                let subtitleItems = self.subtitleInputAssembler
+                    .assemble(items)
+
+                self.translator.update(subtitleItems)
+            }
+        }
+
         let preview = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 360), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         preview.title = "擷取預覽（本 App 視窗已排除）"
         preview.isReleasedWhenClosed = false
@@ -137,6 +196,10 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
         preview.center()
         preview.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        if mode == .subtitle {
+            SubtitleWindowRenderer.shared.start()
+        }
+
         capture.region = selectedRegion
         task = Task { [self] in
             defer { starting = false; task = nil }
@@ -148,17 +211,46 @@ final class CapturePreviewController: NSObject, NSWindowDelegate {
             }
         }
     }
+
     func stop() {
-        restartTask?.cancel(); restartTask = nil
+        restartTask?.cancel()
+        restartTask = nil
+
         generation += 1
-        translator.update([])
+
+        activeMode = nil
         imageView?.onResults = nil
+
+        subtitleInputAssembler.reset()
+        translator.update([])
+
         TransparentOverlayRenderer.shared.reset()
-        if starting { task?.cancel() } else { capture.stop() }
+        SubtitleWindowRenderer.shared.reset()
+
+        if starting {
+            task?.cancel()
+        } else {
+            capture.stop()
+        }
+
         window?.delegate = nil
         window?.orderOut(nil)
         window = nil
         imageView = nil
+    }
+
+    func toggleTranslationDisplay() {
+        guard let activeMode else {
+            return
+        }
+
+        switch activeMode {
+        case .general:
+            TransparentOverlayRenderer.shared.toggle()
+
+        case .subtitle:
+            SubtitleWindowRenderer.shared.toggle()
+        }
     }
     func windowWillClose(_ notification: Notification) { stop() }
 }

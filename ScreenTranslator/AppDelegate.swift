@@ -131,7 +131,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         addTargetLanguageMenu(to: menu)
-
+        addTranslationModeMenu(to: menu)
         addItem(
             String(localized: "Toggle Translation Overlay"),
             action: #selector(toggleOverlay),
@@ -241,6 +241,56 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             ? String(localized: "Screen recording: Authorized")
             : String(localized: "Screen recording: Not authorized")
     }
+    
+    private func addTranslationModeMenu(to menu: NSMenu) {
+        let title = String(localized: "Translation Mode")
+
+        let root = NSMenuItem(
+            title: title,
+            action: nil,
+            keyEquivalent: ""
+        )
+
+        let submenu = NSMenu(title: title)
+
+        for mode in TranslationMode.allCases {
+            let item = NSMenuItem(
+                title: mode.displayName,
+                action: #selector(selectTranslationMode(_:)),
+                keyEquivalent: ""
+            )
+
+            item.target = self
+            item.representedObject = mode.rawValue
+            item.state = mode == TranslationMode.selected
+                ? .on : .off
+
+            submenu.addItem(item)
+        }
+
+        root.submenu = submenu
+        menu.addItem(root)
+    }
+
+    @objc private func selectTranslationMode(
+        _ sender: NSMenuItem
+    ) {
+        guard let rawValue = sender.representedObject as? String,
+              let mode = TranslationMode(rawValue: rawValue),
+              mode != TranslationMode.selected
+        else {
+            return
+        }
+
+        CapturePreviewController.shared.stop()
+
+        TranslationMode.selected = mode
+
+        sender.menu?.items.forEach {
+            $0.state = ($0 === sender) ? .on : .off
+        }
+    }
+
 
     @objc private func selectCaptureRegion() { CapturePreviewController.shared.selectRegion() }
     @objc private func clearCaptureRegion() { CapturePreviewController.shared.clearRegion() }
@@ -264,8 +314,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         CapturePreviewController.shared.start()
     }
     @objc private func stopCapture() { CapturePreviewController.shared.stop() }
-    @objc private func toggleOverlay() { TransparentOverlayRenderer.shared.toggle() }
-    
+    @objc private func toggleOverlay() {
+        CapturePreviewController.shared
+            .toggleTranslationDisplay()
+    }
     @objc private func checkPermission() {
         refreshPermission()
         if CGPreflightScreenCaptureAccess() { showReady() } else { showDenied() }
